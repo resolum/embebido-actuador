@@ -1,6 +1,6 @@
 /**
  * @file AliviaActuators.ino
- * @brief Alivia | ESP32 de actuadores: 4 servos (puerta, ventana, cortina, luz) controlados por el edge de actuadores.
+ * @brief Alivia | ESP32 de actuadores: 3 servos y una luz LED controlados por el edge de actuadores.
  *
  * Flujo: voz -> broker MQTT -> edge de actuadores -> (WebSocket o Bluetooth) -> este ESP32 -> servo.
  * Este ESP32 recibe {"type":"command",...}, mueve el servo del canal y siempre responde {"type":"result",...} con
@@ -45,10 +45,11 @@ static constexpr const char* BT_DEVICE_NAME = "Alivia-Act-01";
 static constexpr unsigned long SERIAL_BAUD_RATE = 115200;
 
 // ---------------------------------------------------------------------------
-// Servos. Orden de canales = orden del hello. Pines sin funcion de arranque (no uses 0, 2, 12 ni 15).
+// Actuadores. Orden de canales = orden del hello.
+// Los canales 0-2 son servos; el canal 3 (luz) es una salida digital activa en HIGH.
 // ---------------------------------------------------------------------------
 static constexpr uint8_t CHANNELS = 4;
-static const int SERVO_PINS[CHANNELS] = {13, 16, 17, 18};
+static const int ACTUATOR_PINS[CHANNELS] = {27, 26, 33, 4};  // puerta, ventana, cortina (servos) y luz (LED), como están cableados
 
 // Bateria (opcional): BAT+ -> 100k -> BATTERY_PIN -> 100k -> GND. -1 = sin bateria (la telemetria sale sin ella).
 // Se informa al edge cada TELEMETRY_INTERVAL_MS; el edge avisa al familiar cuando baja del 20 %. Ver BatteryMonitor.h.
@@ -67,7 +68,10 @@ static void configureChannels() {
     channelConfigs[0].kind = alivia::Kind::DOOR;    channelConfigs[0].closedAngle = 0; channelConfigs[0].openAngle = 90;  channelConfigs[0].settleMs = 700;
     channelConfigs[1].kind = alivia::Kind::WINDOW;  channelConfigs[1].closedAngle = 0; channelConfigs[1].openAngle = 90;  channelConfigs[1].settleMs = 700;
     channelConfigs[2].kind = alivia::Kind::CURTAIN; channelConfigs[2].closedAngle = 0; channelConfigs[2].openAngle = 180; channelConfigs[2].settleMs = 1200;
-    channelConfigs[3].kind = alivia::Kind::LIGHT;   channelConfigs[3].closedAngle = 0; channelConfigs[3].openAngle = 60;  channelConfigs[3].settleMs = 300;
+    // La cortina usa un servo de 360 (rotacion continua): gira spinMs hacia un lado y se detiene. Ajusta spinMs y
+    // spinSpeed para que recorra lo que necesite tu cortina; si cambias a un servo de 180, pon continuous = false.
+    channelConfigs[2].continuous = true; channelConfigs[2].stopValue = 90; channelConfigs[2].spinSpeed = 40; channelConfigs[2].spinMs = 1000;
+    channelConfigs[3].kind = alivia::Kind::LIGHT;   channelConfigs[3].closedAngle = 0; channelConfigs[3].openAngle = 1;   channelConfigs[3].settleMs = 50;
     uint8_t base[6] = {0};
     esp_read_mac(base, ESP_MAC_WIFI_STA);
     for (uint8_t i = 0; i < CHANNELS; i++) {
@@ -95,7 +99,7 @@ WiFiConnectivityDriver connectivity(WIFI_SSID, WIFI_PASSWORD);
 WebSocketGatewayClient edgeLink(connectivity, EDGE_HOST, EDGE_PORT, EDGE_PATH, linkSettings());
 #endif
 
-alivia::ServoBank servoBank(SERVO_PINS, channelConfigs, CHANNELS);
+alivia::ServoBank servoBank(ACTUATOR_PINS, channelConfigs, CHANNELS);
 alivia::ActuatorLogic actuatorLogic(channelConfigs, CHANNELS, servoBank);
 alivia::BatteryMonitor batteryMonitor(BATTERY_PIN, BATTERY_DIVIDER_RATIO);
 alivia::ActuatorNode actuatorNode(edgeLink, actuatorLogic, channelConfigs, CHANNELS, FIRMWARE, batteryMonitor,
@@ -147,7 +151,7 @@ static void handleSerial() {
 void setup() {
     SerialConsole::begin(SERIAL_BAUD_RATE);
     delay(300);
-    SerialConsole::printf("\n=== Alivia Actuators | ESP32 con 4 servos | ModestIoT ===\n");
+    SerialConsole::printf("\n=== Alivia Actuators | ESP32 con 3 servos y luz en D4 | ModestIoT ===\n");
     configureChannels();
     servoBank.begin();  // lleva cada servo a su angulo de cerrado/apagado
     batteryMonitor.begin();
@@ -163,6 +167,7 @@ void setup() {
 
 void loop() {
     actuatorNode.service();
+    servoBank.service(millis());
     handleSerial();
     delay(5);
 }

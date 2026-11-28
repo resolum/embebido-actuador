@@ -16,20 +16,61 @@ public:
     ServoBank(const int* pins, const ChannelConfig* channels, uint8_t count) : pins(pins), channels(channels), count(count) {}
 
     void begin() {
-        for (uint8_t i = 0; i < count; i++) motors[i] = new ServoMotor(pins[i], channels[i].closedAngle);
+        for (uint8_t i = 0; i < count; i++) {
+            if (channels[i].kind == Kind::LIGHT) {
+                pinMode(pins[i], OUTPUT);
+                digitalWrite(pins[i], LOW);
+                continue;
+            }
+            // Uno continuo arranca quieto; uno posicional, en su angulo de cerrado.
+            motors[i] = new ServoMotor(pins[i], channels[i].continuous ? channels[i].stopValue : channels[i].closedAngle);
+            lastTarget[i] = channels[i].closedAngle;
+        }
+    }
+
+    /** Detiene los servos continuos cuando termina su giro. Se llama en cada vuelta del loop. */
+    void service(unsigned long now) {
+        for (uint8_t i = 0; i < count; i++) {
+            if (stopAt[i] != 0 && (long)(now - stopAt[i]) >= 0) {
+                drive(i, channels[i].stopValue);
+                stopAt[i] = 0;
+            }
+        }
     }
 
     void write(uint8_t channel, int angle) override {
-        if (channel >= count || motors[channel] == nullptr) return;
-        motors[channel]->setTargetAngleBufferInDegrees(angle);
-        motors[channel]->handle(ServoMotor::DRIVE_TO_BUFFERED_ANGLE_COMMAND);
+        if (channel >= count) return;
+        if (channels[channel].kind == Kind::LIGHT) {
+            digitalWrite(pins[channel], angle == channels[channel].closedAngle ? LOW : HIGH);
+            return;
+        }
+        if (motors[channel] == nullptr) return;
+        const ChannelConfig& c = channels[channel];
+        if (c.continuous) {
+            // Ya esta en ese extremo: no se gira otra vez (si no, cada "abrir" repetido daria otra vuelta).
+            if (angle == lastTarget[channel]) return;
+            lastTarget[channel] = angle;
+            const int speed = angle == c.openAngle ? c.stopValue + c.spinSpeed : c.stopValue - c.spinSpeed;
+            drive(channel, speed);
+            stopAt[channel] = millis() + c.spinMs;
+            if (stopAt[channel] == 0) stopAt[channel] = 1;
+            return;
+        }
+        drive(channel, angle);
     }
 
 private:
+    void drive(uint8_t channel, int value) {
+        motors[channel]->setTargetAngleBufferInDegrees(value);
+        motors[channel]->handle(ServoMotor::DRIVE_TO_BUFFERED_ANGLE_COMMAND);
+    }
+
     const int* pins;
     const ChannelConfig* channels;
     uint8_t count;
     ServoMotor* motors[ActuatorLogic::MAX_CHANNELS] = {nullptr, nullptr, nullptr, nullptr};
+    int lastTarget[ActuatorLogic::MAX_CHANNELS] = {0, 0, 0, 0};
+    unsigned long stopAt[ActuatorLogic::MAX_CHANNELS] = {0, 0, 0, 0};
 };
 
 class ActuatorNode : public LinkProtocolDelegate {

@@ -69,6 +69,12 @@ struct ChannelConfig {
     int closedAngle = 0;
     int openAngle = 90;
     unsigned long settleMs = 700;
+    // Servo de rotacion continua (360): el "angulo" es una velocidad (stopValue = quieto). Para abrir gira hacia un lado
+    // durante spinMs a stopValue + spinSpeed, para cerrar hacia el otro, y luego se detiene en stopValue.
+    bool continuous = false;
+    int stopValue = 90;
+    int spinSpeed = 40;
+    unsigned long spinMs = 1000;
 };
 
 class ServoPort {
